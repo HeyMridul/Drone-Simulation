@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>AgriDrone Simulator · Smart Farm</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+  /* ─── Reset & Canvas ─────────────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg:       #0a0f0d;
+    --panel:    rgba(8,20,14,0.88);
+    --border:   rgba(0,255,140,0.18);
+    --green:    #00ff8c;
+    --green2:   #00c96e;
+    --amber:    #ffb400;
+    --red:      #ff4444;
+    --text:     #c8f0dc;
+    --dim:      #5a8070;
+    --mono:     'Share Tech Mono', monospace;
+    --sans:     'Rajdhani', sans-serif;
+  }
+  html, body { width:100%; height:100%; overflow:hidden; background:#000; }
+  #canvas-container { position:fixed; inset:0; }
+  canvas { display:block; width:100%!important; height:100%!important; }
+
+  /* ─── HUD Shell ──────────────────────────────────────────────────────────── */
+  #hud {
+    position:fixed; inset:0; pointer-events:none;
+    font-family: var(--mono);
+  }
+
+  /* ─── Corner bracket decoration ─────────────────────────────────────────── */
+  .corner {
+    position:absolute; width:24px; height:24px;
+    border-color: var(--green); border-style:solid; opacity:0.5;
+  }
+  .corner.tl { top:12px; left:12px;  border-width:2px 0 0 2px; }
+  .corner.tr { top:12px; right:12px; border-width:2px 2px 0 0; }
+  .corner.bl { bottom:12px; left:12px;  border-width:0 0 2px 2px; }
+  .corner.br { bottom:12px; right:12px; border-width:0 2px 2px 0; }
+
+  /* Crosshair */
+  #crosshair {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:20px; height:20px; pointer-events:none;
+    display:none;
+  }
+  #crosshair::before, #crosshair::after {
+    content:''; position:absolute; background:var(--green); opacity:0.8;
+  }
+  #crosshair::before { width:100%; height:1px; top:50%; left:0; }
+  #crosshair::after  { height:100%; width:1px; left:50%; top:0; }
+  body.fpv #crosshair { display:block; }
+
+  /* ─── Left Panel: Telemetry ──────────────────────────────────────────────── */
+  #telemetry {
+    position:absolute; top:20px; left:20px;
+    background: var(--panel);
+    border:1px solid var(--border);
+    border-radius:4px;
+    padding:14px 18px;
+    min-width:200px;
+    backdrop-filter:blur(8px);
+    pointer-events:none;
+  }
+  #telemetry h3 {
+    font-family:var(--sans); font-size:11px; font-weight:600;
+    letter-spacing:3px; color:var(--green); text-transform:uppercase;
+    margin-bottom:12px; border-bottom:1px solid var(--border); padding-bottom:6px;
+  }
+  .tele-row {
+    display:flex; justify-content:space-between; align-items:center;
+    margin:6px 0; font-size:12px;
+  }
+  .tele-label { color:var(--dim); letter-spacing:1px; }
+  .tele-val   { color:var(--text); font-size:13px; }
+  .tele-val.warn { color:var(--amber); }
+  .tele-val.crit { color:var(--red); animation:blink 0.6s step-end infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  /* Battery bar */
+  #batt-bar-wrap {
+    margin-top:10px; background:rgba(255,255,255,0.06);
+    border-radius:2px; height:4px; overflow:hidden;
+  }
+  #batt-bar {
+    height:100%; width:100%;
+    background: linear-gradient(90deg, var(--green2), var(--green));
+    border-radius:2px; transition:width 0.5s, background 0.5s;
+  }
+
+  /* ─── Bottom Center: Control Panel ──────────────────────────────────────── */
+  #control-panel {
+    position:absolute; bottom:22px; left:50%; transform:translateX(-50%);
+    display:flex; gap:10px; align-items:center;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:6px; padding:10px 18px;
+    backdrop-filter:blur(10px);
+    pointer-events:all;
+  }
+  .ctrl-btn {
+    font-family:var(--sans); font-size:12px; font-weight:600;
+    letter-spacing:2px; text-transform:uppercase;
+    padding:7px 16px; border-radius:3px; cursor:pointer;
+    border:1px solid; transition:all 0.15s; user-select:none;
+  }
+  .ctrl-btn.green {
+    border-color:var(--green); color:var(--green); background:transparent;
+  }
+  .ctrl-btn.green:hover, .ctrl-btn.green.active {
+    background:var(--green); color:#000;
+  }
+  .ctrl-btn.amber {
+    border-color:var(--amber); color:var(--amber); background:transparent;
+  }
+  .ctrl-btn.amber:hover, .ctrl-btn.amber.active {
+    background:var(--amber); color:#000;
+  }
+  .ctrl-btn.red {
+    border-color:var(--red); color:var(--red); background:transparent;
+  }
+  .ctrl-btn.red:hover { background:var(--red); color:#fff; }
+
+  .divider { width:1px; height:28px; background:var(--border); }
+
+  /* ─── Right Panel: Mode & Waypoints ────────────────────────────────────── */
+  #mode-panel {
+    position:absolute; top:20px; right:20px;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:4px; padding:14px 18px; min-width:210px;
+    backdrop-filter:blur(8px); pointer-events:none;
+  }
+  #mode-panel h3 {
+    font-family:var(--sans); font-size:11px; font-weight:600;
+    letter-spacing:3px; color:var(--green); text-transform:uppercase;
+    margin-bottom:10px; border-bottom:1px solid var(--border); padding-bottom:6px;
+  }
+  .mode-badge {
+    display:inline-block; padding:3px 10px; border-radius:2px;
+    font-size:11px; letter-spacing:2px; font-weight:700;
+    margin-bottom:10px;
+  }
+  .mode-badge.manual   { background:rgba(0,200,110,0.15); color:var(--green); border:1px solid var(--green2); }
+  .mode-badge.autopilot{ background:rgba(255,180,0,0.15); color:var(--amber); border:1px solid var(--amber); }
+
+  .wp-list { margin-top:8px; }
+  .wp-item {
+    display:flex; align-items:center; gap:8px; margin:5px 0; font-size:11px;
+    color:var(--dim); transition:color 0.3s;
+  }
+  .wp-item.active { color:var(--green); }
+  .wp-item.done   { color:rgba(0,255,140,0.35); }
+  .wp-dot {
+    width:6px; height:6px; border-radius:50%; border:1px solid currentColor;
+    flex-shrink:0; transition:all 0.3s;
+  }
+  .wp-item.active .wp-dot { background:var(--green); box-shadow:0 0 6px var(--green); }
+
+  /* ─── Sensor Popup ──────────────────────────────────────────────────────── */
+  #sensor-popup {
+    position:absolute; padding:12px 16px;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:4px; min-width:160px;
+    backdrop-filter:blur(10px); pointer-events:none;
+    transform:translateY(-110%); opacity:0;
+    transition:opacity 0.2s; font-size:12px;
+    display:none;
+  }
+  #sensor-popup.visible { opacity:1; display:block; }
+  #sensor-popup h4 {
+    font-family:var(--sans); font-size:11px; letter-spacing:2px;
+    color:var(--green); text-transform:uppercase; margin-bottom:8px;
+  }
+  .sensor-row { display:flex; justify-content:space-between; gap:20px; margin:3px 0; }
+  .sensor-key { color:var(--dim); }
+  .sensor-val { color:var(--text); }
+
+  /* ─── Keys Legend ───────────────────────────────────────────────────────── */
+  #keys-legend {
+    position:absolute; bottom:80px; left:20px;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:4px; padding:12px 16px;
+    pointer-events:none; backdrop-filter:blur(8px);
+    font-size:10px; color:var(--dim); letter-spacing:0.5px;
+    line-height:1.8;
+  }
+  #keys-legend .key-combo { color:var(--text); }
+
+  /* ─── FPV Badge ─────────────────────────────────────────────────────────── */
+  #cam-badge {
+    position:absolute; top:20px; left:50%; transform:translateX(-50%);
+    font-family:var(--sans); font-size:11px; font-weight:700; letter-spacing:3px;
+    padding:4px 14px; border:1px solid var(--border); color:var(--green);
+    background:var(--panel); border-radius:3px; backdrop-filter:blur(8px);
+    display:none; pointer-events:none;
+  }
+  body.fpv #cam-badge { display:block; }
+
+  /* ─── Scan line overlay ─────────────────────────────────────────────────── */
+  #scanlines {
+    position:fixed; inset:0; pointer-events:none; z-index:5;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent, transparent 2px,
+      rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px
+    );
+  }
+
+  /* ─── Vignette ──────────────────────────────────────────────────────────── */
+  #vignette {
+    position:fixed; inset:0; pointer-events:none; z-index:4;
+    background: radial-gradient(ellipse at center,
+      transparent 55%, rgba(0,10,6,0.7) 100%);
+  }
+
+  /* Loading screen */
+  #loader {
+    position:fixed; inset:0; background:#000; z-index:100;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:20px; font-family:var(--mono); color:var(--green);
+    transition:opacity 0.6s;
+  }
+  #loader.fade { opacity:0; pointer-events:none; }
+  #loader .logo { font-family:var(--sans); font-size:28px; font-weight:700; letter-spacing:6px; }
+  #loader .sub  { font-size:11px; color:var(--dim); letter-spacing:3px; }
+  #loader-bar-wrap { width:220px; height:2px; background:rgba(255,255,255,0.08); border-radius:2px; overflow:hidden; }
+  #loader-bar { height:100%; background:var(--green); width:0; transition:width 0.1s; }
+</style>
+</head>
+<body>
+
+<!-- Loading Screen -->
+<div id="loader">
+  <div class="logo">AGRIDRONE</div>
+  <div class="sub">SMART FARM SIMULATOR · INITIALIZING</div>
+  <div id="loader-bar-wrap"><div id="loader-bar"></div></div>
+  <div id="loader-msg" style="font-size:10px;color:var(--dim)">Preparing scene…</div>
+</div>
+
+<!-- Three.js Canvas -->
+<div id="canvas-container"></div>
+
+<!-- Scan lines & vignette -->
+<div id="scanlines"></div>
+<div id="vignette"></div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+
+  <!-- Crosshair (FPV only) -->
+  <div id="crosshair"></div>
+
+  <!-- FPV cam badge -->
+  <div id="cam-badge">● FPV LIVE</div>
+
+  <!-- Left: Telemetry -->
+  <div id="telemetry">
+    <h3>Telemetry</h3>
+    <div class="tele-row"><span class="tele-label">ALT</span> <span class="tele-val" id="t-alt">0.0 m</span></div>
+    <div class="tele-row"><span class="tele-label">SPD</span> <span class="tele-val" id="t-spd">0.0 m/s</span></div>
+    <div class="tele-row"><span class="tele-label">YAW</span> <span class="tele-val" id="t-yaw">0°</span></div>
+    <div class="tele-row"><span class="tele-label">X</span>   <span class="tele-val" id="t-x">0.0</span></div>
+    <div class="tele-row"><span class="tele-label">Z</span>   <span class="tele-val" id="t-z">0.0</span></div>
+    <div class="tele-row"><span class="tele-label">BATT</span><span class="tele-val" id="t-batt">100%</span></div>
+    <div id="batt-bar-wrap"><div id="batt-bar"></div></div>
+  </div>
+
+  <!-- Right: Mode & Waypoints -->
+  <div id="mode-panel">
+    <h3>Flight Mode</h3>
+    <div class="mode-badge manual" id="mode-badge">MANUAL</div>
+    <div class="wp-list" id="wp-list"></div>
+  </div>
+
+  <!-- Bottom: Controls -->
+  <div id="control-panel" style="pointer-events:all">
+    <button class="ctrl-btn green active" id="btn-manual" onclick="setManual()">Manual</button>
+    <button class="ctrl-btn amber" id="btn-auto"   onclick="toggleAutopilot()">Autopilot</button>
+    <div class="divider"></div>
+    <button class="ctrl-btn green" id="btn-cam"  onclick="toggleCamera()">Cam: FARM</button>
+    <div class="divider"></div>
+    <button class="ctrl-btn red"   id="btn-rtb"  onclick="returnToBase()">RTB</button>
+  </div>
+
+  <!-- Sensor popup -->
+  <div id="sensor-popup">
+    <h4 id="sp-name">Sensor</h4>
+    <div class="sensor-row"><span class="sensor-key">Moisture</span><span class="sensor-val" id="sp-moist">—</span></div>
+    <div class="sensor-row"><span class="sensor-key">Temp</span>    <span class="sensor-val" id="sp-temp">—</span></div>
+    <div class="sensor-row"><span class="sensor-key">pH</span>      <span class="sensor-val" id="sp-ph">—</span></div>
+    <div class="sensor-row"><span class="sensor-key">Status</span>  <span class="sensor-val" id="sp-status">—</span></div>
+  </div>
+
+  <!-- Keys legend -->
+  <div id="keys-legend">
+    <div><span class="key-combo">W/S</span> · Forward/Back</div>
+    <div><span class="key-combo">A/D</span> · Strafe</div>
+    <div><span class="key-combo">↑↓</span> · Altitude</div>
+    <div><span class="key-combo">Q/E</span> · Yaw</div>
+    <div><span class="key-combo">C</span> · Camera toggle</div>
+    <div><span class="key-combo">P</span> · Autopilot</div>
+  </div>
+</div>
+
+<!-- Three.js via CDN -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ════════════════════════════════════════════════════════════════════════════
+//  DRONE PHYSICS  (inline — no external module needed in this self-contained file)
+// ════════════════════════════════════════════════════════════════════════════
+class DronePhysics {
+  constructor(cfg = {}) {
+    this.THRUST_FORCE   = cfg.thrustForce    ?? 18;
+    this.DRAG           = cfg.drag           ?? 0.88;
+    this.GRAVITY        = cfg.gravity        ?? 4.5;
+    this.MAX_SPEED      = cfg.maxSpeed       ?? 12;
+    this.HOVER_AMP      = cfg.hoverAmp       ?? 0.055;
+    this.HOVER_FREQ     = cfg.hoverFreq      ?? 1.4;
+    this.TILT_MAX       = cfg.tiltMax        ?? 0.25;
+    this.TILT_SMOOTH    = cfg.tiltSmooth     ?? 6;
+    this.MIN_ALTITUDE   = cfg.minAltitude    ?? 0.5;
+    this.BATTERY_DRAIN  = cfg.batteryDrain   ?? 0.003;
+
+    this.position  = { x:0, y:5, z:0 };
+    this.velocity  = { x:0, y:0, z:0 };
+    this.rotation  = { pitch:0, roll:0, yaw:0 };
+    this._tgt      = { pitch:0, roll:0 };
+    this._f        = { x:0, y:0, z:0 };
+    this._yawF     = 0;
+    this.throttle  = 0;
+    this.battery   = 100;
+    this.time      = 0;
+  }
+
+  applyForce(fx, fy, fz) { this._f.x+=fx; this._f.y+=fy; this._f.z+=fz; }
+  applyYaw(a) { this._yawF += a; }
+
+  update(dt) {
+    this.time += dt;
+    dt = Math.min(dt, 0.05);
+
+    this._f.y -= this.GRAVITY * dt;
+
+    this.velocity.x = (this.velocity.x + this._f.x * dt) * this.DRAG;
+    this.velocity.y = (this.velocity.y + this._f.y * dt) * this.DRAG;
+    this.velocity.z = (this.velocity.z + this._f.z * dt) * this.DRAG;
+
+    const hs = Math.sqrt(this.velocity.x**2+this.velocity.z**2);
+    if (hs > this.MAX_SPEED) {
+      this.velocity.x *= this.MAX_SPEED/hs;
+      this.velocity.z *= this.MAX_SPEED/hs;
+    }
+
+    this.rotation.yaw += this._yawF;
+
+    const hov = Math.sin(this.time * this.HOVER_FREQ * Math.PI*2) * this.HOVER_AMP;
+
+    this.position.x += this.velocity.x * dt;
+    this.position.y += this.velocity.y * dt + hov * dt;
+    this.position.z += this.velocity.z * dt;
+
+    if (this.position.y < this.MIN_ALTITUDE) {
+      this.position.y = this.MIN_ALTITUDE;
+      this.velocity.y = Math.max(0, this.velocity.y);
+    }
+
+    // Tilt for visual flair
+    const spd = Math.min(Math.sqrt(this.velocity.x**2+this.velocity.z**2)/this.MAX_SPEED,1);
+    this._tgt.pitch = -spd * this.TILT_MAX;
+    this._tgt.roll  =  spd * this.TILT_MAX * 0.4;
+    this.rotation.pitch += (this._tgt.pitch - this.rotation.pitch) * this.TILT_SMOOTH * dt;
+    this.rotation.roll  += (this._tgt.roll  - this.rotation.roll)  * this.TILT_SMOOTH * dt;
+
+    this.battery = Math.max(0, this.battery - this.throttle * this.BATTERY_DRAIN * dt * 60);
+
+    this._f.x=0; this._f.y=0; this._f.z=0; this._yawF=0;
+  }
+
+  get speed()    { return Math.sqrt(this.velocity.x**2+this.velocity.y**2+this.velocity.z**2); }
+  get altitude() { return this.position.y; }
+  setPosition(x,y,z) { this.position.x=x; this.position.y=y; this.position.z=z; this.velocity.x=0; this.velocity.y=0; this.velocity.z=0; }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  DRONE CONTROLLER
+// ════════════════════════════════════════════════════════════════════════════
+class DroneController {
+  constructor(physics, cfg={}) {
+    this.physics    = physics;
+    this.MOVE_THRUST = cfg.moveThrust ?? 9;
+    this.LIFT_THRUST = cfg.liftThrust ?? 14;
+    this.YAW_SPEED   = cfg.yawSpeed   ?? 2.0;
+    this._keys = new Set();
+    this.enabled = true;
+    window.addEventListener('keydown', e => this._keys.add(e.code));
+    window.addEventListener('keyup',   e => this._keys.delete(e.code));
+  }
+
+  update(dt) {
+    if (!this.enabled) return;
+    const ph=this.physics, y=ph.rotation.yaw;
+    const fwd    = this._keys.has('KeyW')?1:this._keys.has('KeyS')?-1:0;
+    const strafe = this._keys.has('KeyD')?1:this._keys.has('KeyA')?-1:0;
+    const lift   = this._keys.has('ArrowUp')?1:this._keys.has('ArrowDown')?-1:0;
+    const yawIn  = this._keys.has('KeyQ')?-1:this._keys.has('KeyE')?1:0;
+
+    if (fwd)    ph.applyForce(Math.sin(y)*fwd*this.MOVE_THRUST, 0, Math.cos(y)*fwd*this.MOVE_THRUST);
+    if (strafe) ph.applyForce(Math.cos(y)*strafe*this.MOVE_THRUST, 0, -Math.sin(y)*strafe*this.MOVE_THRUST);
+    if (lift)   ph.applyForce(0, lift*this.LIFT_THRUST*dt*60, 0);
+    if (yawIn)  ph.applyYaw(yawIn*this.YAW_SPEED*dt);
+
+    ph.throttle = (fwd||strafe||lift||yawIn) ? 0.6 : 0.3;
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  DRONE AUTOPILOT
+// ════════════════════════════════════════════════════════════════════════════
+class DroneAutopilot {
+  constructor(physics, cfg={}) {
+    this.physics         = physics;
+    this.CRUISE_ALTITUDE = cfg.cruiseAltitude ?? 9;
+    this.WAYPOINT_RADIUS = cfg.waypointRadius ?? 2.2;
+    this.APPROACH_RADIUS = cfg.approachRadius ?? 7;
+    this.MAX_THRUST      = cfg.maxThrust      ?? 10;
+    this.VERTICAL_GAIN   = cfg.verticalGain   ?? 8;
+    this.DWELL_TIME      = cfg.dwellTime      ?? 2;
+    this.LOOP            = cfg.loop           ?? true;
+    this.waypoints   = [];
+    this._wpIdx      = 0;
+    this._dwellTimer = 0;
+    this._isDwelling = false;
+    this.active      = false;
+    this.finished    = false;
+    this.onWaypointReached = null;
+  }
+
+  setRoute(wps) {
+    this.waypoints   = wps.map(w=>({x:w.x??0,y:w.y??this.CRUISE_ALTITUDE,z:w.z??0,label:w.label??'',dwell:w.dwell??this.DWELL_TIME}));
+    this._wpIdx      = 0;
+    this._dwellTimer = 0;
+    this._isDwelling = false;
+    this.finished    = false;
+  }
+  start() { this.active=true; this.finished=false; }
+  stop()  { this.active=false; }
+
+  update(dt) {
+    if (!this.active||!this.waypoints.length||this.finished) return null;
+    const ph=this.physics, wp=this.waypoints[this._wpIdx];
+
+    if (this._isDwelling) {
+      this._dwellTimer -= dt;
+      ph.throttle = 0.25;
+      if (this._dwellTimer<=0) { this._isDwelling=false; this._advance(); }
+      return { phase:'DWELL', waypointIndex:this._wpIdx, waypointLabel:wp.label, waypointTotal:this.waypoints.length };
+    }
+
+    const dx=wp.x-ph.position.x, dy=wp.y-ph.position.y, dz=wp.z-ph.position.z;
+    const dist3d=Math.sqrt(dx*dx+dy*dy+dz*dz);
+    const distH=Math.sqrt(dx*dx+dz*dz);
+
+    ph.applyForce(0, Math.max(-12,Math.min(12, dy*this.VERTICAL_GAIN - ph.velocity.y*4)), 0);
+
+    if (distH>0.1) {
+      const sc = Math.min(distH/this.APPROACH_RADIUS,1);
+      ph.applyForce((dx/distH)*this.MAX_THRUST*sc - ph.velocity.x*3*(1-sc), 0,
+                    (dz/distH)*this.MAX_THRUST*sc - ph.velocity.z*3*(1-sc));
+      const ty=Math.atan2(dx,dz);
+      let dy2=ty-ph.rotation.yaw;
+      while(dy2>Math.PI) dy2-=Math.PI*2;
+      while(dy2<-Math.PI) dy2+=Math.PI*2;
+      ph.applyYaw(dy2*3*dt);
+    }
+    ph.throttle = 0.55;
+
+    if (dist3d<this.WAYPOINT_RADIUS) {
+      this._isDwelling=true; this._dwellTimer=wp.dwell;
+      if (this.onWaypointReached) this.onWaypointReached(this._wpIdx, wp);
+    }
+    return { phase:'FLY', waypointIndex:this._wpIdx, waypointLabel:wp.label, waypointTotal:this.waypoints.length };
+  }
+
+  _advance() {
+    this._wpIdx++;
+    if (this._wpIdx>=this.waypoints.length) {
+      if(this.LOOP) this._wpIdx=0; else { this.finished=true; this.active=false; }
+    }
+  }
+  get currentLabel() { return this.waypoints[this._wpIdx]?.label??''; }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  FARM SCENE BUILDER
+// ════════════════════════════════════════════════════════════════════════════
+
+const loader = document.getElementById('loader');
+const lbar   = document.getElementById('loader-bar');
+const lmsg   = document.getElementById('loader-msg');
+
+function setLoad(pct,msg) {
+  lbar.style.width = pct+'%';
+  if(msg) lmsg.textContent = msg;
+}
+
+// ─── Renderer ───────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type    = THREE.PCFSoftShadowMap;
+renderer.toneMapping       = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+setLoad(10,'Renderer ready…');
+
+// ─── Scene ───────────────────────────────────────────────────────────────────
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1f0f);
+scene.fog = new THREE.FogExp2(0x0d1f0f, 0.018);
+
+// ─── Cameras ─────────────────────────────────────────────────────────────────
+const aspect = window.innerWidth/window.innerHeight;
+const farmCam = new THREE.PerspectiveCamera(60, aspect, 0.1, 1000);
+farmCam.position.set(0, 18, 30);
+const fpvCam  = new THREE.PerspectiveCamera(85, aspect, 0.05, 800);
+let activeCam = farmCam;
+let camMode   = 'farm';
+
+// ─── Lighting ─────────────────────────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0x1a3d28, 1.2);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xfff5d0, 2.4);
+sun.position.set(40, 60, 30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far  = 200;
+sun.shadow.camera.left   = -60;
+sun.shadow.camera.right  =  60;
+sun.shadow.camera.top    =  60;
+sun.shadow.camera.bottom = -60;
+sun.shadow.bias = -0.001;
+scene.add(sun);
+
+const fill = new THREE.DirectionalLight(0x2244ff, 0.3);
+fill.position.set(-30, 20, -30);
+scene.add(fill);
+
+setLoad(20,'Building terrain…');
+
+// ─── Terrain ──────────────────────────────────────────────────────────────────
+const terrainGeo = new THREE.PlaneGeometry(120, 120, 60, 60);
+const terrainMat = new THREE.MeshLambertMaterial({ color:0x2d5a27 });
+
+// Add gentle height variation
+const pos = terrainGeo.attributes.position;
+for (let i=0; i<pos.count; i++) {
+  const x=pos.getX(i), z=pos.getY(i);
+  const h = Math.sin(x*0.08)*0.4 + Math.cos(z*0.06)*0.3 + Math.sin(x*0.2+z*0.15)*0.15;
+  pos.setZ(i, h);
+}
+terrainGeo.computeVertexNormals();
+
+const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+terrain.rotation.x = -Math.PI/2;
+terrain.receiveShadow = true;
+scene.add(terrain);
+
+setLoad(35,'Planting crops…');
+
+// ─── Crop rows ────────────────────────────────────────────────────────────────
+function makeCropField(cx, cz, rows, cols, color) {
+  const g = new THREE.Group();
+  const stalkMat = new THREE.MeshLambertMaterial({ color });
+  const leafMat  = new THREE.MeshLambertMaterial({ color:0x3aae3a });
+
+  for (let r=0; r<rows; r++) {
+    for (let c=0; c<cols; c++) {
+      const x = (c - cols/2) * 1.4;
+      const z = (r - rows/2) * 1.6;
+
+      // Stalk
+      const stalk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.08, 1.2+Math.random()*0.4, 5),
+        stalkMat
+      );
+      stalk.position.set(x, 0.6, z);
+      stalk.castShadow = true;
+      g.add(stalk);
+
+      // Top leaves (cone)
+      const leaf = new THREE.Mesh(
+        new THREE.ConeGeometry(0.3+Math.random()*0.1, 0.5, 6),
+        leafMat
+      );
+      leaf.position.set(x, 1.3+Math.random()*0.2, z);
+      leaf.rotation.y = Math.random()*Math.PI;
+      leaf.castShadow = true;
+      g.add(leaf);
+    }
+  }
+  g.position.set(cx, 0, cz);
+  scene.add(g);
+  return g;
+}
+
+// Three crop zones
+makeCropField(-22,  -8, 6, 8, 0x7cbb5e); // Field A — corn-green
+makeCropField( 18,  -6, 5, 7, 0x6cb050); // Field B — slightly darker
+makeCropField(  0,  16, 4, 6, 0x88c060); // Field C — wheat-ish
+
+setLoad(50,'Installing sensor nodes…');
+
+// ─── Sensor Nodes ─────────────────────────────────────────────────────────────
+const sensors = [
+  { x:-22, z:-8,  label:'Node A1', moisture:72, temp:24.1, ph:6.8,  status:'NOMINAL' },
+  { x: 18, z:-6,  label:'Node B1', moisture:58, temp:26.3, ph:7.1,  status:'NOMINAL' },
+  { x:  0, z: 16, label:'Node C1', moisture:83, temp:22.7, ph:6.5,  status:'NOMINAL' },
+  { x: -5, z:  3, label:'IRG-01',  moisture:44, temp:25.0, ph:6.9,  status:'LOW H2O' },
+  { x: 10, z: -18,label:'WX-01',   moisture:61, temp:27.1, ph:7.0,  status:'NOMINAL' },
+];
+
+const sensorMeshes = [];
+const sensorRingMat = new THREE.MeshLambertMaterial({ color:0x00ff8c, emissive:0x004422 });
+const sensorPoleMat = new THREE.MeshLambertMaterial({ color:0x888888 });
+
+sensors.forEach(s => {
+  const g = new THREE.Group();
+
+  // Pole
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,2,8), sensorPoleMat);
+  pole.position.y = 1;
+  pole.castShadow = true;
+  g.add(pole);
+
+  // Sensor disc
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.25,0.25,0.1,12), sensorRingMat);
+  disc.position.y = 2.1;
+  g.add(disc);
+
+  // Glow ring
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.3, 0.04, 8, 24),
+    new THREE.MeshLambertMaterial({ color:0x00ff8c, emissive:0x00ff8c, emissiveIntensity:0.8 })
+  );
+  ring.rotation.x = Math.PI/2;
+  ring.position.y = 2.1;
+  g.add(ring);
+
+  g.position.set(s.x, 0, s.z);
+  scene.add(g);
+  sensorMeshes.push({ group:g, data:s, ring });
+});
+
+setLoad(65,'Assembling drone…');
+
+// ─── Drone Model (procedural) ─────────────────────────────────────────────────
+// Professional procedural drone — resembles a quad-rotor farm drone
+const droneGroup = new THREE.Group();
+
+// Body — flattened hexagonal box
+const bodyMat = new THREE.MeshLambertMaterial({ color:0x1a1a2e });
+const bodyAccent = new THREE.MeshLambertMaterial({ color:0x00ff8c, emissive:0x003322 });
+const armMat = new THREE.MeshLambertMaterial({ color:0x2a2a3e });
+
+const body = new THREE.Mesh(new THREE.BoxGeometry(0.7,0.2,0.7), bodyMat);
+droneGroup.add(body);
+
+// Camera gimbal
+const gimbal = new THREE.Mesh(new THREE.SphereGeometry(0.12,8,8), new THREE.MeshLambertMaterial({color:0x333333}));
+gimbal.position.set(0,-0.15,0.2);
+droneGroup.add(gimbal);
+const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,0.05,12), new THREE.MeshLambertMaterial({color:0x111111}));
+lens.rotation.x = Math.PI/2;
+lens.position.set(0,-0.15,0.33);
+droneGroup.add(lens);
+
+// LED strip on body
+const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.72,0.03,0.02),
+  new THREE.MeshLambertMaterial({color:0x00ff8c,emissive:0x00ff8c,emissiveIntensity:1}));
+ledStrip.position.set(0,0.1,0.35);
+droneGroup.add(ledStrip);
+
+// Arms & propellers — 4 arms at 45°
+const propGroups = [];
+[[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([sx,sz], i) => {
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.06,0.8), armMat);
+  arm.rotation.y = Math.atan2(sx,sz);
+  arm.position.set(sx*0.45, 0, sz*0.45);
+  droneGroup.add(arm);
+
+  // Motor housing
+  const motorX = sx * 0.85, motorZ = sz * 0.85;
+  const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,0.08,12), bodyMat);
+  motor.position.set(motorX, 0.06, motorZ);
+  droneGroup.add(motor);
+
+  // Propeller group
+  const propG = new THREE.Group();
+  propG.position.set(motorX, 0.12, motorZ);
+
+  // Two blades per motor
+  for (let b=0; b<2; b++) {
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.02, 0.08),
+      new THREE.MeshLambertMaterial({color:0xcccccc, transparent:true, opacity:0.85})
+    );
+    blade.rotation.y = (b * Math.PI/2);
+    propG.add(blade);
+  }
+
+  // Spinner disc (motion blur effect)
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28,0.28,0.005,24),
+    new THREE.MeshLambertMaterial({color:0xaaaaaa,transparent:true,opacity:0.15})
+  );
+  propG.add(disc);
+
+  droneGroup.add(propG);
+  propGroups.push({ g:propG, dir: i%2===0 ? 1 : -1 }); // alternating spin direction
+});
+
+droneGroup.castShadow = true;
+scene.add(droneGroup);
+
+// Drone shadow disc on ground
+const shadowDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(1.2,32),
+  new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.35})
+);
+shadowDisc.rotation.x = -Math.PI/2;
+shadowDisc.position.y = 0.02;
+scene.add(shadowDisc);
+
+// Drone highlight beacon (pulsing ring on ground)
+const beaconRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.4, 1.55, 32),
+  new THREE.MeshBasicMaterial({color:0x00ff8c, transparent:true, opacity:0.4, side:THREE.DoubleSide})
+);
+beaconRing.rotation.x = -Math.PI/2;
+beaconRing.position.y = 0.03;
+scene.add(beaconRing);
+
+setLoad(75,'Setting up physics…');
+
+// ─── Physics & Controller & Autopilot ─────────────────────────────────────────
+const physics    = new DronePhysics({ minAltitude:0.6 });
+physics.setPosition(0, 5, 0);
+
+const controller = new DroneController(physics);
+
+const autopilot  = new DroneAutopilot(physics, { cruiseAltitude:9 });
+
+// Patrol route: Base → FieldA → FieldB → Sensor WX → FieldC → Base
+autopilot.setRoute([
+  { x: 0,   y: 9,  z: 0,   label:'Base',    dwell:2.5 },
+  { x:-22,  y: 9,  z:-8,   label:'Field A', dwell:3   },
+  { x: 18,  y: 9,  z:-6,   label:'Field B', dwell:3   },
+  { x: 10,  y: 9,  z:-18,  label:'WX Stn',  dwell:2.5 },
+  { x:  0,  y: 9,  z: 16,  label:'Field C', dwell:3   },
+  { x: 0,   y: 9,  z: 0,   label:'Return',  dwell:2   },
+]);
+
+autopilot.onWaypointReached = (idx, wp) => {
+  // Flash sensor nodes near reached waypoint
+  flashNearestSensor(wp.x, wp.z);
+};
+
+setLoad(85,'Building camera system…');
+
+// ─── Camera helpers ───────────────────────────────────────────────────────────
+let farmCamPos   = new THREE.Vector3(0, 18, 30);
+let farmCamLookAt= new THREE.Vector3(0, 5, 0);
+
+function updateCameras(dt) {
+  const p = physics.position;
+  const yaw = physics.rotation.yaw;
+
+  if (camMode === 'farm') {
+    // Orbit behind drone, rotated by yaw
+    const ox = Math.sin(yaw) * 0   + Math.sin(yaw+Math.PI) * 18;
+    const oz = Math.cos(yaw+Math.PI) * 18;
+    const tgt = new THREE.Vector3(p.x+ox, p.y+12, p.z+oz);
+    farmCam.position.lerp(tgt, Math.min(1, 3*dt));
+
+    const lt = new THREE.Vector3(p.x, p.y, p.z);
+    farmCamLookAt.lerp(lt, Math.min(1, 5*dt));
+    farmCam.lookAt(farmCamLookAt);
+  } else {
+    // FPV: mount to drone nose
+    fpvCam.position.set(
+      p.x + Math.sin(yaw)*0.35,
+      p.y + 0.12,
+      p.z + Math.cos(yaw)*0.35
+    );
+    fpvCam.rotation.set(-physics.rotation.pitch*0.4, yaw+Math.PI, physics.rotation.roll*0.3, 'YXZ');
+  }
+}
+
+// ─── Particles (dust / leaves) ────────────────────────────────────────────────
+const particleCount = 120;
+const partGeo = new THREE.BufferGeometry();
+const partPos = new Float32Array(particleCount*3);
+for(let i=0;i<particleCount;i++){
+  partPos[i*3]   = (Math.random()-0.5)*90;
+  partPos[i*3+1] =  Math.random()*2+0.1;
+  partPos[i*3+2] = (Math.random()-0.5)*90;
+}
+partGeo.setAttribute('position', new THREE.BufferAttribute(partPos,3));
+const partMat = new THREE.PointsMaterial({ color:0x88ff88, size:0.08, transparent:true, opacity:0.4 });
+scene.add(new THREE.Points(partGeo, partMat));
+
+// ─── Waypoint markers in 3D scene ─────────────────────────────────────────────
+const wpMarkerMat = new THREE.MeshBasicMaterial({color:0xffb400,transparent:true,opacity:0.6,wireframe:true});
+autopilot.waypoints.forEach(wp => {
+  const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), wpMarkerMat);
+  m.position.set(wp.x, wp.y, wp.z);
+  scene.add(m);
+});
+
+// ─── Waypoint line path ───────────────────────────────────────────────────────
+{
+  const pts = autopilot.waypoints.map(w=>new THREE.Vector3(w.x,w.y,w.z));
+  pts.push(pts[0]); // close loop
+  const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+  const lineMat = new THREE.LineBasicMaterial({color:0xffb400,transparent:true,opacity:0.25});
+  scene.add(new THREE.Line(lineGeo, lineMat));
+}
+
+setLoad(95,'Finalizing…');
+
+// ─── App State ────────────────────────────────────────────────────────────────
+let isAutopilot = false;
+let sensorPopupTimer = 0;
+let activeSensor = null;
+
+function flashNearestSensor(wx, wz) {
+  let nearest = null, bestD = Infinity;
+  sensorMeshes.forEach(sm => {
+    const d = Math.hypot(sm.data.x-wx, sm.data.z-wz);
+    if(d<12 && d<bestD) { bestD=d; nearest=sm; }
+  });
+  if(nearest) {
+    activeSensor = nearest;
+    sensorPopupTimer = 3.5;
+  }
+}
+
+// ─── HUD DOM refs ─────────────────────────────────────────────────────────────
+const tAlt   = document.getElementById('t-alt');
+const tSpd   = document.getElementById('t-spd');
+const tYaw   = document.getElementById('t-yaw');
+const tX     = document.getElementById('t-x');
+const tZ     = document.getElementById('t-z');
+const tBatt  = document.getElementById('t-batt');
+const battBar= document.getElementById('batt-bar');
+const modeBadge = document.getElementById('mode-badge');
+const wpListEl  = document.getElementById('wp-list');
+const sensorPopup = document.getElementById('sensor-popup');
+const btnCam  = document.getElementById('btn-cam');
+const btnManual = document.getElementById('btn-manual');
+const btnAuto   = document.getElementById('btn-auto');
+
+// Build waypoint list
+function renderWpList(activeIdx) {
+  wpListEl.innerHTML = autopilot.waypoints.map((wp,i)=>`
+    <div class="wp-item ${i===activeIdx?'active':i<activeIdx?'done':''}">
+      <div class="wp-dot"></div>
+      <span>${wp.label}</span>
+    </div>`).join('');
+}
+renderWpList(0);
+
+function updateHUD(apInfo) {
+  const p=physics, bat=p.battery;
+  tAlt.textContent  = p.altitude.toFixed(1)+' m';
+  tSpd.textContent  = p.speed.toFixed(1)+' m/s';
+  tYaw.textContent  = (THREE.MathUtils.radToDeg(p.rotation.yaw)%360).toFixed(0)+'°';
+  tX.textContent    = p.position.x.toFixed(1);
+  tZ.textContent    = p.position.z.toFixed(1);
+  tBatt.textContent = bat.toFixed(0)+'%';
+  tBatt.className   = 'tele-val'+(bat<20?' crit':bat<40?' warn':'');
+  battBar.style.width = bat+'%';
+  battBar.style.background = bat<20?'#ff4444':bat<40?'#ffb400':'linear-gradient(90deg,#00c96e,#00ff8c)';
+
+  if(apInfo) renderWpList(apInfo.waypointIndex);
+}
+
+function updateSensorPopup(dt) {
+  if(sensorPopupTimer>0) {
+    sensorPopupTimer -= dt;
+    if(activeSensor) {
+      const s = activeSensor.data;
+      document.getElementById('sp-name').textContent   = s.label;
+      document.getElementById('sp-moist').textContent  = s.moisture+'%';
+      document.getElementById('sp-temp').textContent   = s.temp+'°C';
+      document.getElementById('sp-ph').textContent     = s.ph;
+      document.getElementById('sp-status').textContent = s.status;
+      sensorPopup.classList.add('visible');
+
+      // Position popup above sensor in screen space
+      const sv = new THREE.Vector3(s.x, 2.5, s.z);
+      sv.project(activeCam);
+      const sx = (sv.x+1)/2*window.innerWidth;
+      const sy = (-sv.y+1)/2*window.innerHeight;
+      sensorPopup.style.left = sx+'px';
+      sensorPopup.style.top  = sy+'px';
+    }
+  } else {
+    sensorPopup.classList.remove('visible');
+    activeSensor = null;
+  }
+}
+
+// Drone proximity to sensors — auto-popup within range
+function checkSensorProximity() {
+  const p=physics.position;
+  let near=null, bestD=Infinity;
+  sensorMeshes.forEach(sm=>{
+    const d=Math.hypot(p.x-sm.data.x, p.z-sm.data.z);
+    if(d<8 && physics.altitude<14 && d<bestD) { bestD=d; near=sm; }
+  });
+  if(near && sensorPopupTimer<=0) {
+    activeSensor=near; sensorPopupTimer=2;
+  }
+}
+
+// ─── Global controls (called from HTML buttons) ───────────────────────────────
+window.setManual = function() {
+  isAutopilot=false; autopilot.stop();
+  controller.enabled=true;
+  modeBadge.className='mode-badge manual'; modeBadge.textContent='MANUAL';
+  btnManual.classList.add('active'); btnAuto.classList.remove('active');
+};
+
+window.toggleAutopilot = function() {
+  if(!isAutopilot) {
+    isAutopilot=true; autopilot.start();
+    controller.enabled=false;
+    modeBadge.className='mode-badge autopilot'; modeBadge.textContent='AUTOPILOT';
+    btnAuto.classList.add('active'); btnManual.classList.remove('active');
+  } else {
+    setManual();
+  }
+};
+
+window.toggleCamera = function() {
+  camMode = camMode==='farm'?'fpv':'farm';
+  activeCam = camMode==='farm'?farmCam:fpvCam;
+  document.body.classList.toggle('fpv', camMode==='fpv');
+  btnCam.textContent = 'Cam: '+camMode.toUpperCase();
+};
+
+window.returnToBase = function() {
+  // Insert RTB waypoint at front and start autopilot
+  const orig = [...autopilot.waypoints];
+  autopilot.setRoute([{ x:0, y:9, z:0, label:'RTB ⬦ BASE', dwell:3 }]);
+  autopilot.LOOP = false;
+  autopilot.start();
+  isAutopilot=true;
+  controller.enabled=false;
+  modeBadge.className='mode-badge autopilot'; modeBadge.textContent='RTB';
+  autopilot.onWaypointReached = () => {
+    autopilot.LOOP = true;
+    autopilot.setRoute(orig);
+    setManual();
+  };
+};
+
+// Keyboard shortcuts
+window.addEventListener('keydown', e => {
+  if(e.code==='KeyC') window.toggleCamera();
+  if(e.code==='KeyP') window.toggleAutopilot();
+});
+
+// ─── Resize ───────────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  const w=window.innerWidth, h=window.innerHeight;
+  renderer.setSize(w,h);
+  [farmCam,fpvCam].forEach(c=>{ c.aspect=w/h; c.updateProjectionMatrix(); });
+});
+
+// ─── Animation Clock ──────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+let frame = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  frame++;
+
+  // ── Physics tick ────────────────────────────────────────────────────────────
+  let apInfo = null;
+  if(isAutopilot) {
+    apInfo = autopilot.update(dt);
+  } else {
+    controller.update(dt);
+  }
+  physics.update(dt);
+
+  // ── Sync drone mesh ──────────────────────────────────────────────────────────
+  const p=physics.position, r=physics.rotation;
+  droneGroup.position.set(p.x, p.y, p.z);
+  droneGroup.rotation.set(r.pitch, r.yaw+Math.PI, r.roll, 'YXZ');
+
+  // ── Propeller spin — speed proportional to throttle ──────────────────────────
+  const propSpeed = (0.3 + physics.throttle * 0.7) * 0.45;
+  propGroups.forEach((pg,i) => { pg.g.rotation.y += propSpeed * pg.dir; });
+
+  // ── Shadow & beacon ──────────────────────────────────────────────────────────
+  shadowDisc.position.set(p.x, 0.02, p.z);
+  const altFade = Math.max(0, 1 - p.y/18);
+  shadowDisc.material.opacity = altFade * 0.4;
+  shadowDisc.scale.setScalar(1 + p.y*0.06);
+
+  beaconRing.position.set(p.x, 0.03, p.z);
+  beaconRing.material.opacity = (Math.sin(Date.now()*0.004)+1)*0.2*altFade;
+
+  // ── Sensor ring pulse ────────────────────────────────────────────────────────
+  sensorMeshes.forEach((sm,i) => {
+    sm.ring.rotation.z += 0.01 * (i%2===0?1:-1);
+    const glow = (Math.sin(Date.now()*0.003+i*1.2)+1)*0.5;
+    sm.ring.material.emissiveIntensity = 0.4 + glow*0.6;
+  });
+
+  // ── Waypoint markers spin ────────────────────────────────────────────────────
+  scene.children.forEach(c => {
+    if(c.isMesh && c.geometry.type==='OctahedronGeometry') {
+      c.rotation.y += dt*0.8;
+    }
+  });
+
+  // ── Sun animate ──────────────────────────────────────────────────────────────
+  const t=clock.elapsedTime;
+  // Very slow sun movement for atmosphere
+  sun.position.x = Math.sin(t*0.01)*60+40;
+
+  // ── Camera update ─────────────────────────────────────────────────────────────
+  updateCameras(dt);
+
+  // ── Sensor proximity check every 30 frames ────────────────────────────────────
+  if(frame%30===0) checkSensorProximity();
+
+  // ── HUD ───────────────────────────────────────────────────────────────────────
+  updateHUD(apInfo);
+  updateSensorPopup(dt);
+
+  // ── Render ────────────────────────────────────────────────────────────────────
+  renderer.render(scene, activeCam);
+}
+
+// ─── Final load & start ───────────────────────────────────────────────────────
+setLoad(100,'Ready!');
+setTimeout(() => {
+  loader.classList.add('fade');
+  setTimeout(() => loader.style.display='none', 700);
+  animate();
+}, 600);
+
+</script>
+</body>
+</html>
